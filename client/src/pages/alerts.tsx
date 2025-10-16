@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Search, Filter, AlertCircle, AlertTriangle, Info, XCircle, Check } from "lucide-react";
+import { Search, Info, Check } from "lucide-react";
 import { AlertBadge } from "@/components/alert-badge";
 import {
   Select,
@@ -11,72 +12,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-
-// بيانات تجريبية
-const mockAlerts = [
-  {
-    id: "1",
-    categoryId: "1",
-    categoryName: "التاريخ الإسلامي",
-    type: "level_imbalance",
-    severity: "high" as const,
-    message: "فرق كبير بين مستويات الأسئلة",
-    details: "يوجد فرق 15 سؤال بين مستوى 300 ومستوى 900. يُنصح بإضافة المزيد من الأسئلة في مستوى 900.",
-    createdAt: "2025-01-16T10:30:00Z",
-    isRead: false,
-  },
-  {
-    id: "2",
-    categoryId: "2",
-    categoryName: "الجغرافيا العربية",
-    type: "outdated",
-    severity: "medium" as const,
-    message: "لم يتم تحديث الفئة منذ فترة طويلة",
-    details: "آخر تحديث كان منذ 45 يوماً. يُنصح بمراجعة المحتوى وإضافة أسئلة جديدة.",
-    createdAt: "2025-01-15T14:20:00Z",
-    isRead: false,
-  },
-  {
-    id: "3",
-    categoryId: "4",
-    categoryName: "الأدب العربي",
-    type: "spelling_error",
-    severity: "critical" as const,
-    message: "وجود أخطاء إملائية تحتاج مراجعة",
-    details: "تم اكتشاف 8 أخطاء إملائية محتملة في الأسئلة. يُرجى المراجعة والتصحيح.",
-    createdAt: "2025-01-16T09:15:00Z",
-    isRead: false,
-  },
-  {
-    id: "4",
-    categoryId: "3",
-    categoryName: "العلوم والطبيعة",
-    type: "level_imbalance",
-    severity: "low" as const,
-    message: "اختلاف طفيف في توزيع المستويات",
-    details: "فرق 7 أسئلة بين مستوى 300 ومستوى 900.",
-    createdAt: "2025-01-14T16:45:00Z",
-    isRead: true,
-  },
-  {
-    id: "5",
-    categoryId: "1",
-    categoryName: "التاريخ الإسلامي",
-    type: "spelling_error",
-    severity: "medium" as const,
-    message: "أخطاء إملائية محتملة",
-    details: "تم اكتشاف 3 أخطاء إملائية محتملة.",
-    createdAt: "2025-01-13T11:30:00Z",
-    isRead: true,
-  },
-];
-
-const alertTypeLabels = {
-  spelling_error: "أخطاء إملائية",
-  level_imbalance: "عدم توازن المستويات",
-  outdated: "تحديث قديم",
-  wrong_answer: "إجابة خاطئة",
-};
+import type { Alert } from "@shared/schema";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Alerts() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -84,7 +22,39 @@ export default function Alerts() {
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const filteredAlerts = mockAlerts.filter((alert) => {
+  const { toast } = useToast();
+
+  const { data: alerts = [], isLoading } = useQuery<Alert[]>({
+    queryKey: ["/api/alerts"],
+  });
+
+  const markAsReadMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return await apiRequest("PATCH", `/api/alerts/${id}/read`, undefined);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/alerts"] });
+      toast({
+        title: "تم تحديث التنبيه",
+        description: "تم تحديد التنبيه كمقروء",
+      });
+    },
+  });
+
+  const markAllAsReadMutation = useMutation({
+    mutationFn: async () => {
+      return await apiRequest("PATCH", "/api/alerts/read-all", undefined);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/alerts"] });
+      toast({
+        title: "تم تحديث جميع التنبيهات",
+        description: "تم تحديد جميع التنبيهات كمقروءة",
+      });
+    },
+  });
+
+  const filteredAlerts = alerts.filter((alert) => {
     const matchesSearch =
       alert.categoryName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       alert.message.toLowerCase().includes(searchQuery.toLowerCase());
@@ -97,7 +67,18 @@ export default function Alerts() {
     return matchesSearch && matchesSeverity && matchesType && matchesStatus;
   });
 
-  const unreadCount = mockAlerts.filter((a) => !a.isRead).length;
+  const unreadCount = alerts.filter((a) => !a.isRead).length;
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-4">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
+          <p className="text-muted-foreground">جاري تحميل التنبيهات...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -106,13 +87,21 @@ export default function Alerts() {
         <div>
           <h1 className="text-3xl font-bold text-foreground">التنبيهات</h1>
           <p className="text-muted-foreground mt-1">
-            {unreadCount} تنبيه غير مقروء من أصل {mockAlerts.length}
+            {unreadCount} تنبيه غير مقروء من أصل {alerts.length}
           </p>
         </div>
-        <Button variant="outline" className="gap-2" data-testid="button-mark-all-read">
-          <Check className="h-4 w-4" />
-          تحديد الكل كمقروء
-        </Button>
+        {unreadCount > 0 && (
+          <Button
+            variant="outline"
+            className="gap-2"
+            onClick={() => markAllAsReadMutation.mutate()}
+            disabled={markAllAsReadMutation.isPending}
+            data-testid="button-mark-all-read"
+          >
+            <Check className="h-4 w-4" />
+            {markAllAsReadMutation.isPending ? "جاري التحديث..." : "تحديد الكل كمقروء"}
+          </Button>
+        )}
       </div>
 
       {/* Filters */}
@@ -180,7 +169,11 @@ export default function Alerts() {
           <Card>
             <CardContent className="py-12 text-center">
               <Info className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-              <p className="text-muted-foreground">لا توجد تنبيهات تطابق معايير البحث</p>
+              <p className="text-muted-foreground">
+                {alerts.length === 0
+                  ? "لا توجد تنبيهات"
+                  : "لا توجد تنبيهات تطابق معايير البحث"}
+              </p>
             </CardContent>
           </Card>
         ) : (
@@ -193,7 +186,7 @@ export default function Alerts() {
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-2">
+                    <div className="flex items-center gap-2 mb-2 flex-wrap">
                       <CardTitle className="text-lg font-bold">
                         {alert.categoryName}
                       </CardTitle>
@@ -223,25 +216,24 @@ export default function Alerts() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent>
-                <p className="text-muted-foreground mb-4">{alert.details}</p>
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" data-testid={`button-view-${alert.id}`}>
-                    عرض التفاصيل
-                  </Button>
+              {alert.details && (
+                <CardContent>
+                  <p className="text-muted-foreground mb-4">{alert.details}</p>
                   {!alert.isRead && (
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
                       className="gap-2"
+                      onClick={() => markAsReadMutation.mutate(alert.id)}
+                      disabled={markAsReadMutation.isPending}
                       data-testid={`button-mark-read-${alert.id}`}
                     >
                       <Check className="h-4 w-4" />
                       تحديد كمقروء
                     </Button>
                   )}
-                </div>
-              </CardContent>
+                </CardContent>
+              )}
             </Card>
           ))
         )}

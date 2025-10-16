@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Plus, Upload, Search, Pencil, Trash2, FileSpreadsheet } from "lucide-react";
+import { Plus, Upload, Search, Pencil, Trash2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -21,61 +22,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-
-// بيانات تجريبية
-const mockCategories = [
-  {
-    id: "1",
-    name: "التاريخ الإسلامي",
-    totalQuestions: 85,
-    level300: 30,
-    level600: 35,
-    level900: 20,
-    freeQuestions: 12,
-    lastUpdated: "2025-01-10",
-  },
-  {
-    id: "2",
-    name: "الجغرافيا العربية",
-    totalQuestions: 72,
-    level300: 25,
-    level600: 27,
-    level900: 20,
-    freeQuestions: 10,
-    lastUpdated: "2024-12-05",
-  },
-  {
-    id: "3",
-    name: "العلوم والطبيعة",
-    totalQuestions: 95,
-    level300: 35,
-    level600: 32,
-    level900: 28,
-    freeQuestions: 15,
-    lastUpdated: "2025-01-15",
-  },
-  {
-    id: "4",
-    name: "الأدب العربي",
-    totalQuestions: 68,
-    level300: 22,
-    level600: 26,
-    level900: 20,
-    freeQuestions: 8,
-    lastUpdated: "2024-11-28",
-  },
-  {
-    id: "5",
-    name: "الرياضيات",
-    totalQuestions: 78,
-    level300: 28,
-    level600: 28,
-    level900: 22,
-    freeQuestions: 15,
-    lastUpdated: "2025-01-08",
-  },
-];
+import type { Category } from "@shared/schema";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Categories() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -83,8 +40,99 @@ export default function Categories() {
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedCategoryForUpload, setSelectedCategoryForUpload] = useState<string>("");
 
-  const filteredCategories = mockCategories.filter((cat) =>
+  const { toast } = useToast();
+
+  const { data: categories = [], isLoading } = useQuery<Category[]>({
+    queryKey: ["/api/categories"],
+  });
+
+  const createCategoryMutation = useMutation({
+    mutationFn: async (name: string) => {
+      return await apiRequest("POST", "/api/categories", { name });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/categories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      setIsAddDialogOpen(false);
+      setNewCategoryName("");
+      toast({
+        title: "تم إضافة الفئة بنجاح",
+        description: "تم إضافة الفئة الجديدة إلى القائمة",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "خطأ",
+        description: "حدث خطأ أثناء إضافة الفئة",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return await apiRequest("DELETE", `/api/categories/${id}`, undefined);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/categories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      toast({
+        title: "تم حذف الفئة",
+        description: "تم حذف الفئة بنجاح",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "خطأ",
+        description: "حدث خطأ أثناء حذف الفئة",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const uploadFileMutation = useMutation({
+    mutationFn: async (data: { file: File; categoryId: string }) => {
+      const formData = new FormData();
+      formData.append("file", data.file);
+      formData.append("categoryId", data.categoryId);
+
+      const response = await fetch("/api/questions/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "فشل في رفع الملف");
+      }
+
+      return response.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/categories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/questions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/alerts"] });
+      setIsUploadDialogOpen(false);
+      setSelectedFile(null);
+      setSelectedCategoryForUpload("");
+      toast({
+        title: "تم رفع الملف بنجاح",
+        description: `تم إضافة ${data.questionsCount} سؤال إلى الفئة`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "خطأ في رفع الملف",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const filteredCategories = categories.filter((cat) =>
     cat.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
@@ -93,6 +141,17 @@ export default function Categories() {
       setSelectedFile(e.target.files[0]);
     }
   };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-4">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
+          <p className="text-muted-foreground">جاري تحميل الفئات...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,7 +163,7 @@ export default function Categories() {
             إدارة جميع فئات المسابقات وأسئلتها
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
           <Dialog open={isUploadDialogOpen} onOpenChange={setIsUploadDialogOpen}>
             <DialogTrigger asChild>
               <Button variant="outline" className="gap-2" data-testid="button-upload-file">
@@ -120,6 +179,24 @@ export default function Categories() {
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4 py-4">
+                <div className="space-y-2">
+                  <Label htmlFor="category-select">اختر الفئة</Label>
+                  <Select
+                    value={selectedCategoryForUpload}
+                    onValueChange={setSelectedCategoryForUpload}
+                  >
+                    <SelectTrigger data-testid="select-category-upload">
+                      <SelectValue placeholder="اختر الفئة المراد إضافة الأسئلة إليها" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {categories.map((category) => (
+                        <SelectItem key={category.id} value={category.id}>
+                          {category.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <div className="space-y-2">
                   <Label htmlFor="file-upload">اختر الملف</Label>
                   <Input
@@ -150,20 +227,28 @@ export default function Categories() {
               <DialogFooter>
                 <Button
                   variant="outline"
-                  onClick={() => setIsUploadDialogOpen(false)}
+                  onClick={() => {
+                    setIsUploadDialogOpen(false);
+                    setSelectedFile(null);
+                    setSelectedCategoryForUpload("");
+                  }}
                   data-testid="button-cancel-upload"
                 >
                   إلغاء
                 </Button>
                 <Button
                   onClick={() => {
-                    // سيتم تنفيذ عملية الرفع هنا
-                    setIsUploadDialogOpen(false);
+                    if (selectedFile && selectedCategoryForUpload) {
+                      uploadFileMutation.mutate({
+                        file: selectedFile,
+                        categoryId: selectedCategoryForUpload,
+                      });
+                    }
                   }}
-                  disabled={!selectedFile}
+                  disabled={!selectedFile || !selectedCategoryForUpload || uploadFileMutation.isPending}
                   data-testid="button-confirm-upload"
                 >
-                  رفع الملف
+                  {uploadFileMutation.isPending ? "جاري الرفع..." : "رفع الملف"}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -207,15 +292,11 @@ export default function Categories() {
                   إلغاء
                 </Button>
                 <Button
-                  onClick={() => {
-                    // سيتم تنفيذ عملية الإضافة هنا
-                    setIsAddDialogOpen(false);
-                    setNewCategoryName("");
-                  }}
-                  disabled={!newCategoryName.trim()}
+                  onClick={() => createCategoryMutation.mutate(newCategoryName)}
+                  disabled={!newCategoryName.trim() || createCategoryMutation.isPending}
                   data-testid="button-confirm-add"
                 >
-                  إضافة
+                  {createCategoryMutation.isPending ? "جاري الإضافة..." : "إضافة"}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -240,79 +321,83 @@ export default function Categories() {
       </Card>
 
       {/* Categories Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>قائمة الفئات ({filteredCategories.length})</CardTitle>
-          <CardDescription>
-            جميع الفئات المتاحة مع إحصائيات الأسئلة
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="rounded-lg border border-border overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="text-right">اسم الفئة</TableHead>
-                  <TableHead className="text-center">إجمالي الأسئلة</TableHead>
-                  <TableHead className="text-center">مستوى 300</TableHead>
-                  <TableHead className="text-center">مستوى 600</TableHead>
-                  <TableHead className="text-center">مستوى 900</TableHead>
-                  <TableHead className="text-center">أسئلة مجانية</TableHead>
-                  <TableHead className="text-center">آخر تحديث</TableHead>
-                  <TableHead className="text-left">الإجراءات</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredCategories.map((category) => (
-                  <TableRow key={category.id} data-testid={`category-row-${category.id}`}>
-                    <TableCell className="font-semibold text-foreground">
-                      {category.name}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Badge variant="secondary">{category.totalQuestions}</Badge>
-                    </TableCell>
-                    <TableCell className="text-center text-muted-foreground">
-                      {category.level300}
-                    </TableCell>
-                    <TableCell className="text-center text-muted-foreground">
-                      {category.level600}
-                    </TableCell>
-                    <TableCell className="text-center text-muted-foreground">
-                      {category.level900}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Badge variant="outline">{category.freeQuestions}</Badge>
-                    </TableCell>
-                    <TableCell className="text-center text-sm text-muted-foreground">
-                      {new Date(category.lastUpdated).toLocaleDateString("ar-EG")}
-                    </TableCell>
-                    <TableCell className="text-left">
-                      <div className="flex gap-2">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          data-testid={`button-edit-${category.id}`}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-destructive"
-                          data-testid={`button-delete-${category.id}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
+      {filteredCategories.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>قائمة الفئات ({filteredCategories.length})</CardTitle>
+            <CardDescription>
+              جميع الفئات المتاحة مع إحصائيات الأسئلة
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="rounded-lg border border-border overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="text-right">اسم الفئة</TableHead>
+                    <TableHead className="text-center">إجمالي الأسئلة</TableHead>
+                    <TableHead className="text-center">مستوى 300</TableHead>
+                    <TableHead className="text-center">مستوى 600</TableHead>
+                    <TableHead className="text-center">مستوى 900</TableHead>
+                    <TableHead className="text-center">أسئلة مجانية</TableHead>
+                    <TableHead className="text-center">آخر تحديث</TableHead>
+                    <TableHead className="text-left">الإجراءات</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+                </TableHeader>
+                <TableBody>
+                  {filteredCategories.map((category) => (
+                    <TableRow key={category.id} data-testid={`category-row-${category.id}`}>
+                      <TableCell className="font-semibold text-foreground">
+                        {category.name}
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <Badge variant="secondary">{category.totalQuestions}</Badge>
+                      </TableCell>
+                      <TableCell className="text-center text-muted-foreground">
+                        {category.level300Count}
+                      </TableCell>
+                      <TableCell className="text-center text-muted-foreground">
+                        {category.level600Count}
+                      </TableCell>
+                      <TableCell className="text-center text-muted-foreground">
+                        {category.level900Count}
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <Badge variant="outline">{category.freeQuestionsCount}</Badge>
+                      </TableCell>
+                      <TableCell className="text-center text-sm text-muted-foreground">
+                        {new Date(category.lastUpdated).toLocaleDateString("ar-EG")}
+                      </TableCell>
+                      <TableCell className="text-left">
+                        <div className="flex gap-2">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-destructive"
+                            onClick={() => deleteCategoryMutation.mutate(category.id)}
+                            disabled={deleteCategoryMutation.isPending}
+                            data-testid={`button-delete-${category.id}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <p className="text-muted-foreground">
+              {searchQuery ? "لا توجد نتائج للبحث" : "لا توجد فئات بعد"}
+            </p>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
